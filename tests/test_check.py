@@ -110,6 +110,7 @@ def test_browser_manifests():
         "scroll.yaml",
         "select.yaml",
         "type.yaml",
+        "upload.yaml",
         "wait_for.yaml",
     ]
     manifests = {

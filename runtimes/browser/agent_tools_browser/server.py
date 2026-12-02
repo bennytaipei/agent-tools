@@ -176,6 +176,8 @@ class BrowserRuntime:
             arguments: object = {} if raw is None else raw
         else:
             arguments = raw if isinstance(raw, dict) else {}
+        if qualified == "browser.upload":
+            arguments = _coerce_upload_files(arguments)
         # A bare number or string is not an object. The published schema still
         # says type object so tools/list can serialize it. Validate that form here.
         if _bare_argument_ok(qualified, arguments):
@@ -244,7 +246,21 @@ class BrowserRuntime:
             return await self._browser.select(arguments)
         if name == "browser.wait_for":
             return await self._browser.wait_for(arguments)
+        if name == "browser.upload":
+            return await self._browser.upload(arguments)
         raise ValueError(name)
+
+
+def _coerce_upload_files(arguments: object) -> object:
+    """A single host path may arrive as a string. The published schema says array."""
+
+    if not isinstance(arguments, dict):
+        return arguments
+    files = arguments.get("files")
+    if isinstance(files, str):
+        arguments = dict(arguments)
+        arguments["files"] = [files]
+    return arguments
 
 
 def _schema_instance(qualified: str, arguments: object) -> object:
@@ -301,6 +317,7 @@ def _result_images(name: str, payload: dict) -> list[tuple[str, str]]:
         "browser.scroll": "scroll",
         "browser.select": "select",
         "browser.wait_for": "wait_for",
+        "browser.upload": "upload",
     }.get(name)
     if action is not None:
         image = payload.get("image")

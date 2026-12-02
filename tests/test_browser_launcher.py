@@ -158,6 +158,8 @@ def _bins(
     python3: bool = True,
 ) -> Path:
     bindir = tmp_path / "bin"
+    if bindir.exists():
+        shutil.rmtree(bindir)
     bindir.mkdir(parents=True)
     for tool in (
         "dirname",
@@ -218,6 +220,8 @@ def _run(
         python3=python3,
     )
     log = tmp_path / "log"
+    if log.exists():
+        log.unlink()
     env = {
         "PATH": str(bindir),
         "STUB_LOG": str(log),
@@ -895,6 +899,7 @@ CATALOG_TOOL_ORDER = (
     "scroll",
     "select",
     "wait_for",
+    "upload",
 )
 
 FAKE_MCP = """#!/usr/bin/env python3

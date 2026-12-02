@@ -465,6 +465,11 @@ def test_every_declared_error_has_a_detail() -> None:
         "timeout": "timeout",
         "invalid_target": "placeholder",
         "no_session": "navigate",
+        "no_file_input": "file",
+        "file_not_found": "relative",
+        "path_not_allowed": "inline",
+        "file_too_large": "byte",
+        "no_upload_mount": "inline",
         "not_found_teams": "not",
     }
     for path in sorted(CATALOG.glob("*.yaml")):

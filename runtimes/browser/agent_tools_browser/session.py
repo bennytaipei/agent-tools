@@ -40,6 +40,7 @@ from agent_tools_browser.interact import click as interact_click
 from agent_tools_browser.interact import scroll as interact_scroll
 from agent_tools_browser.interact import select as interact_select
 from agent_tools_browser.interact import type_text as interact_type
+from agent_tools_browser.interact import upload as interact_upload
 from agent_tools_browser.interact import wait_for as interact_wait_for
 from agent_tools_browser.processes import (
     ProcessError,
@@ -404,6 +405,14 @@ class BrowserSession:
         if isinstance(page, ToolFailure):
             return page
         return await interact_wait_for(page, arguments)
+
+    async def upload(self, arguments: object) -> dict | str | ToolFailure:
+        page = self._require_page()
+        if isinstance(page, ToolFailure):
+            return page
+        if not isinstance(arguments, dict):
+            arguments = {}
+        return await interact_upload(page, arguments)
 
     async def handoff(
         self,

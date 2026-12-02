@@ -70,6 +70,11 @@ _INPUT_HINTS = {
         "target is placeholder, label, text, css, role and name, or a string. "
         'Example: {"target":{"text":"Ready"},"state":"visible"}.'
     ),
+    "browser.upload": (
+        "files are host paths in the working directory. inline is {name, content_base64}. "
+        "target is optional. clear true empties the file input. "
+        'Example: {"target":{"label":"Resume"},"files":["report.pdf"]}.'
+    ),
 }
 
 
@@ -95,6 +100,22 @@ _ERROR_DETAILS = {
     ),
     "no_session": (
         "No page is open in this browser session. Call navigate with an absolute http(s) URL first."
+    ),
+    "file_not_found": (
+        "That file is not in the upload folder. Relative paths resolve against the host root. "
+        "Send a path under that folder, or send inline content."
+    ),
+    "path_not_allowed": (
+        "That path is outside the upload mount. Send a file under the host root, or send inline content."
+    ),
+    "file_too_large": (
+        "The upload is over the byte cap. Send a smaller file or raise AGENT_TOOLS_UPLOAD_MAX_BYTES."
+    ),
+    "no_upload_mount": (
+        "No upload folder is mounted. Send inline content, or restart with AGENT_TOOLS_UPLOAD_DIR set."
+    ),
+    "no_file_input": (
+        'Clicking the target opened no file chooser. Send target {"css":"input[type=file]"} or omit target.'
     ),
     "forbidden": "The call was forbidden. Check the account and retry.",
     "throttled": "The call was throttled. Wait and retry.",

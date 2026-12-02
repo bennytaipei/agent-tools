@@ -49,7 +49,7 @@ Point the MCP client at the stdio command above. Put `AGENT_TOOLS_BROWSER_PROFIL
 
 Add `AGENT_TOOLS_BROWSER_PROFILE` and `AGENT_TOOLS_NOTIFY_WEBHOOK` to that server's environment in the host that launches the harness. Do not commit the values.
 
-The MCP tool names are `navigate`, `read`, `screenshot`, `handoff`, `click`, `type`, `scroll`, `select`, and `wait_for`. Each one is the tool segment of the catalog manifest name (`browser.navigate` and the rest stay fully qualified in `catalog/browser/`). Register this server as `browser` so that server name is the namespace. Grok Build and Claude Code admit only letters, digits, underscores, and hyphens in a tool name. Inputs that fail the manifest schema, and results that fail it, come back as that tool's declared error codes. The error JSON also has `detail` naming what to send next. Published schemas are flat objects. The server still accepts a bare scroll number as an absolute page offset and a bare click string as a target. `scroll` also accepts top-level `dx` and `dy`, `scroll_y` or `y`, and `delta` as a number of pixels down. A point or locator scroll moves the nearest ancestor that can scroll on that axis, including inside a frame, and the result includes `scrolled`. `type` reports `typed.value` and waits briefly for a debounced render before the screenshot. Locators are searched in every frame. `navigate` includes `status` when a response arrived. A download URL returns `navigation_failed` with a detail that says so.
+The MCP tool names are `navigate`, `read`, `screenshot`, `handoff`, `click`, `type`, `scroll`, `select`, `wait_for`, and `upload`. Each one is the tool segment of the catalog manifest name (`browser.navigate` and the rest stay fully qualified in `catalog/browser/`). Register this server as `browser` so that server name is the namespace. Grok Build and Claude Code admit only letters, digits, underscores, and hyphens in a tool name. Inputs that fail the manifest schema, and results that fail it, come back as that tool's declared error codes. The error JSON also has `detail` naming what to send next. Published schemas are flat objects. The server still accepts a bare scroll number as an absolute page offset and a bare click string as a target. `scroll` also accepts top-level `dx` and `dy`, `scroll_y` or `y`, and `delta` as a number of pixels down. A point or locator scroll moves the nearest ancestor that can scroll on that axis, including inside a frame, and the result includes `scrolled`. `type` reports `typed.value` and waits briefly for a debounced render before the screenshot. Locators are searched in every frame. `navigate` includes `status` when a response arrived. A download URL returns `navigation_failed` with a detail that says so.
 
 ## Run in a container
 
@@ -212,7 +212,19 @@ On a machine with podman or docker:
 uv run --project runtimes/browser python runtimes/browser/contrib/smoke_container.py --engine podman
 ```
 
-`--engine docker` selects Docker. Omit `--engine` to use the launcher's automatic choice. The script runs `runtimes/browser/bin/agent-tools-browser --build`, then starts `runtimes/browser/bin/agent-tools-browser` with no arguments. It checks MCP initialize and tools/list for `navigate`, `read`, `screenshot`, `handoff`, `click`, `type`, `scroll`, `select`, and `wait_for`, and calls `navigate` on a page served from the host. It exits 2 when the requested engine is not on PATH, or when neither engine is available. It removes only the container and the profile volume it started.
+`--engine docker` selects Docker. Omit `--engine` to use the launcher's automatic choice. The script runs `runtimes/browser/bin/agent-tools-browser --build`, then starts `runtimes/browser/bin/agent-tools-browser` with no arguments. It checks MCP initialize and tools/list for `navigate`, `read`, `screenshot`, `handoff`, `click`, `type`, `scroll`, `select`, `wait_for`, and `upload`, calls `navigate` on a page served from the host, and uploads `hello.txt` from `AGENT_TOOLS_UPLOAD_DIR`. It exits 2 when the requested engine is not on PATH, or when neither engine is available. It removes only the container and the profile volume it started.
+
+## Uploading files
+
+`upload` puts a file into an `<input type="file">` on the current page. The launcher bind-mounts one host directory read-only at `/uploads` in the container.
+
+- `AGENT_TOOLS_UPLOAD_DIR`, when set, is that host directory. When it is unset, the directory is the launcher's physical working directory (`pwd -P`). Harnesses start the stdio server in the session directory, so a relative path such as `report.pdf` is a file in that directory.
+- The mount is `-v "<dir>:/uploads:ro"` on Docker and on Podman. The launcher does not chown the host files.
+- The launcher skips the mount when that directory is `/`, when it is `$HOME` and `AGENT_TOOLS_UPLOAD_DIR` is unset, or when the directory does not exist. It writes one log line, `upload mount skipped:`, and the reason. `inline` still works in that case.
+- The container receives `AGENT_TOOLS_UPLOAD_ROOT=/uploads` and `AGENT_TOOLS_UPLOAD_HOST_ROOTS` set to the physical directory. When the logical path is another name for that same directory, that alias is included after a colon.
+- `AGENT_TOOLS_UPLOAD_MAX_BYTES` caps the total size of `files` and `inline`. The default is 52428800 (50 MB). Inline content has a separate 5 MB cap. More than 20 files is rejected.
+- `inline` is a list of `{name, content_base64}` for a small file that is outside the mounted folder. The server writes those bytes to a temporary directory inside the container and deletes them after the input is set. It logs names and sizes only.
+- A hidden file input is filled directly. A button or label that opens a file chooser is clicked. Omit `target` when the page has one file input. `upload` does not click Submit. Call `click` after it.
 
 ## Profile lock and auth store
 

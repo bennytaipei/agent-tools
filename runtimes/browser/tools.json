@@ -584,5 +584,99 @@
         }
       }
     }
+  },
+  {
+    "name": "upload",
+    "description": "Put a file into an <input type=file> on the current page. files are host paths in the agent's working directory (relative paths are ok) and reach the browser through a read-only mount. Hidden file inputs and Upload buttons both work. Use inline for a small file outside that folder. Omit target when the page has one file input. Example: {\"target\":{\"label\":\"Resume\"},\"files\":[\"report.pdf\"]}. This tool does not click Submit. Call click after the upload.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "files are host paths. inline is small base64 content. clear empties the file input. At least one of files, inline, or clear is required.",
+      "properties": {
+        "target": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Locator for the file input, or for the control that opens the chooser. Precedence is placeholder, label, role, text, then css. nth and exact refine a locator. Omit target when the page has one file input.",
+          "properties": {
+            "placeholder": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Placeholder text for get_by_placeholder."
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Label text for get_by_label."
+            },
+            "role": {
+              "type": "string",
+              "minLength": 1,
+              "description": "ARIA role for get_by_role."
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Accessible name for get_by_role."
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Text for get_by_text."
+            },
+            "exact": {
+              "type": "boolean",
+              "description": "When true, text matches the whole string."
+            },
+            "css": {
+              "type": "string",
+              "minLength": 1,
+              "description": "CSS selector."
+            },
+            "nth": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Zero-based match in the winning frame."
+            }
+          }
+        },
+        "files": {
+          "type": "array",
+          "description": "Host paths. Relative paths resolve against the mounted directory. The server also accepts one path as a string.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "inline": {
+          "type": "array",
+          "description": "Small files sent as base64. Use this when the file is outside the mounted directory.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "content_base64"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "File name. A basename, with no directory."
+              },
+              "content_base64": {
+                "type": "string",
+                "minLength": 1,
+                "description": "File bytes encoded as base64."
+              }
+            }
+          }
+        },
+        "clear": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, remove the files chosen on the file input."
+        }
+      }
+    }
   }
 ]

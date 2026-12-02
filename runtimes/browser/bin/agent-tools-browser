@@ -87,6 +87,64 @@ say() {
   printf '%s\n' "$1" >&2 || true
 }
 
+# One read-only bind of the host working directory at /uploads.
+# Skip /, $HOME (unless AGENT_TOOLS_UPLOAD_DIR is set), and a missing path.
+# Never :U. A logical path that is another name for the same directory is
+# added to AGENT_TOOLS_UPLOAD_HOST_ROOTS so both aliases map.
+prepare_upload_mount() {
+  UPLOAD_SKIP=
+  UPLOAD_PHYS=
+  UPLOAD_ROOTS=
+  up_explicit=0
+  if [ -n "${AGENT_TOOLS_UPLOAD_DIR:-}" ]; then
+    up_explicit=1
+    up_src=$AGENT_TOOLS_UPLOAD_DIR
+  else
+    up_src=$(pwd)
+  fi
+  up_phys=$(CDPATH= cd -- "$up_src" 2>/dev/null && pwd -P) || up_phys=
+  if [ -z "$up_phys" ]; then
+    UPLOAD_SKIP="upload dir does not exist: $up_src"
+    return 0
+  fi
+  if [ "$up_phys" = "/" ]; then
+    UPLOAD_SKIP="upload dir is /"
+    return 0
+  fi
+  if [ "$up_explicit" -eq 0 ]; then
+    up_home=${HOME:-}
+    up_home_phys=
+    if [ -n "$up_home" ]; then
+      up_home_phys=$(CDPATH= cd -- "$up_home" 2>/dev/null && pwd -P) || up_home_phys=
+    fi
+    if [ -n "$up_home_phys" ] && [ "$up_phys" = "$up_home_phys" ]; then
+      UPLOAD_SKIP="upload dir is the home directory"
+      return 0
+    fi
+  fi
+  UPLOAD_PHYS=$up_phys
+  if [ "$up_explicit" -eq 1 ]; then
+    case "$up_src" in
+      /*) up_given=$up_src ;;
+      *) up_given="$(pwd)/$up_src" ;;
+    esac
+  else
+    up_given=$(pwd)
+  fi
+  up_alias=
+  if [ "$up_given" != "$up_phys" ]; then
+    up_given_phys=$(CDPATH= cd -- "$up_given" 2>/dev/null && pwd -P) || up_given_phys=
+    if [ "$up_given_phys" = "$up_phys" ]; then
+      up_alias=$up_given
+    fi
+  fi
+  if [ -n "$up_alias" ]; then
+    UPLOAD_ROOTS="${up_phys}:${up_alias}"
+  else
+    UPLOAD_ROOTS=$up_phys
+  fi
+}
+
 init_log
 
 AUTO_START=${AGENT_TOOLS_AUTO_START_ENGINE:-always}
@@ -740,6 +798,11 @@ if [ -n "${PORT_RELEASE:-}" ]; then
   fi
 fi
 
+prepare_upload_mount
+if [ -n "$UPLOAD_SKIP" ]; then
+  log_line "upload mount skipped: $UPLOAD_SKIP"
+fi
+
 set -- run -i --rm --name "$NAME" \
   -p "127.0.0.1:${HANDOFF_HOST}:${CONTAINER_HANDOFF}" \
   -p "127.0.0.1:${NOVNC_HOST}:${CONTAINER_NOVNC}"
@@ -761,8 +824,16 @@ set -- "$@" \
   -e "AGENT_TOOLS_NOVNC_PORT=${CONTAINER_NOVNC}" \
   -e "AGENT_TOOLS_PUBLIC_HANDOFF_PORT=${HANDOFF_HOST}" \
   -e "AGENT_TOOLS_PUBLIC_NOVNC_PORT=${NOVNC_HOST}" \
-  -e "AGENT_TOOLS_BROWSER_PROFILE=${PROFILE_PATH}" \
-  "$IMAGE"
+  -e "AGENT_TOOLS_BROWSER_PROFILE=${PROFILE_PATH}"
+
+if [ -n "$UPLOAD_PHYS" ]; then
+  set -- "$@" \
+    -v "${UPLOAD_PHYS}:/uploads:ro" \
+    -e "AGENT_TOOLS_UPLOAD_ROOT=/uploads" \
+    -e "AGENT_TOOLS_UPLOAD_HOST_ROOTS=${UPLOAD_ROOTS}"
+fi
+
+set -- "$@" "$IMAGE"
 
 log_line "container run: $NAME"
 

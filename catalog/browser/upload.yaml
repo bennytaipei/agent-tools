@@ -1,0 +1,220 @@
+name: browser.upload
+version: 1.0.0
+when_to_use: 'Put a file into an <input type=file> on the current page. files are
+  host paths in the agent''s working directory (relative paths are ok) and reach the
+  browser through a read-only mount. Hidden file inputs and Upload buttons both work.
+  Use inline for a small file outside that folder. Omit target when the page has one
+  file input. Example: {"target":{"label":"Resume"},"files":["report.pdf"]}. This tool
+  does not click Submit. Call click after the upload.'
+inputs:
+  type: object
+  additionalProperties: false
+  description: files are host paths. inline is small base64 content. clear empties
+    the file input. At least one of files, inline, or clear is required.
+  properties:
+    target:
+      type: object
+      additionalProperties: false
+      description: Locator for the file input, or for the control that opens the
+        chooser. Precedence is placeholder, label, role, text, then css. nth and
+        exact refine a locator. Omit target when the page has one file input.
+      properties:
+        placeholder:
+          type: string
+          minLength: 1
+          description: Placeholder text for get_by_placeholder.
+        label:
+          type: string
+          minLength: 1
+          description: Label text for get_by_label.
+        role:
+          type: string
+          minLength: 1
+          description: ARIA role for get_by_role.
+        name:
+          type: string
+          minLength: 1
+          description: Accessible name for get_by_role.
+        text:
+          type: string
+          minLength: 1
+          description: Text for get_by_text.
+        exact:
+          type: boolean
+          description: When true, text matches the whole string.
+        css:
+          type: string
+          minLength: 1
+          description: CSS selector.
+        nth:
+          type: integer
+          minimum: 0
+          description: Zero-based match in the winning frame.
+    files:
+      type: array
+      description: Host paths. Relative paths resolve against the mounted directory.
+        The server also accepts one path as a string.
+      items:
+        type: string
+        minLength: 1
+    inline:
+      type: array
+      description: Small files sent as base64. Use this when the file is outside
+        the mounted directory.
+      items:
+        type: object
+        additionalProperties: false
+        required:
+          - name
+          - content_base64
+        properties:
+          name:
+            type: string
+            minLength: 1
+            description: File name. A basename, with no directory.
+          content_base64:
+            type: string
+            minLength: 1
+            description: File bytes encoded as base64.
+    clear:
+      type: boolean
+      default: false
+      description: When true, remove the files chosen on the file input.
+outputs:
+  type: object
+  additionalProperties: false
+  required:
+    - url
+    - title
+    - scroll_y
+    - viewport
+    - image
+    - uploaded
+  properties:
+    url:
+      type: string
+      format: uri
+      description: URL of the page after the upload.
+    title:
+      type: string
+      description: Document title after the upload.
+    scroll_y:
+      type: integer
+      minimum: 0
+      description: Scroll offset of the page after the upload, in CSS pixels.
+    viewport:
+      type: object
+      additionalProperties: false
+      description: Viewport size in CSS pixels.
+      required:
+        - width
+        - height
+      properties:
+        width:
+          type: integer
+          minimum: 1
+          description: Viewport width in CSS pixels.
+        height:
+          type: integer
+          minimum: 1
+          description: Viewport height in CSS pixels.
+    image:
+      type: string
+      contentMediaType: image/png
+      contentEncoding: base64
+      description: PNG screenshot of the viewport after the upload.
+    uploaded:
+      type: object
+      additionalProperties: false
+      description: The file input after the call.
+      required:
+        - element
+        - frame
+        - method
+        - files
+        - input_files_length
+        - accept
+        - multiple
+      properties:
+        element:
+          type: string
+          description: Tag and id summary of the file input.
+        frame:
+          type: string
+          description: main, or the frame URL.
+        method:
+          type: string
+          enum:
+            - input
+            - chooser
+            - clear
+          description: input sets a file input directly. chooser clicks a control
+            that opens the file dialog. clear removes the chosen files.
+        files:
+          type: array
+          description: Files sent on this call. Empty when clear is true.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - name
+              - size
+              - source
+            properties:
+              name:
+                type: string
+                description: File name set on the input.
+              size:
+                type: integer
+                minimum: 0
+                description: File size in bytes.
+              source:
+                type: string
+                enum:
+                  - path
+                  - inline
+                description: path is a mounted host file. inline is base64 content.
+        input_files_length:
+          type: integer
+          minimum: 0
+          description: input.files.length after the call.
+        accept:
+          type:
+            - string
+            - "null"
+          description: The input accept attribute, or null when it is unset.
+        multiple:
+          type: boolean
+          description: True when the input has the multiple attribute.
+        note:
+          type: string
+          description: Set when input.files.length differs from the number of files sent.
+side_effects: Sets files on a file input, or clicks a control that opens the file
+  chooser and sends those files. clear true removes the chosen files. Does not click
+  Submit.
+errors:
+  - code: not_found
+    when: The locator matched no element, or the page has no file input.
+  - code: ambiguous
+    when: The locator matched more than one element, or the page has several file
+      inputs and target was omitted.
+  - code: invalid_target
+    when: The target, the file list, or clear does not describe an upload this tool
+      can perform.
+  - code: no_file_input
+    when: The click opened no file chooser.
+  - code: file_not_found
+    when: A relative or mounted path is inside the upload root and is not a file there.
+  - code: path_not_allowed
+    when: The path is outside the mounted directory, walks out with .., or follows
+      a symlink that leaves the mount.
+  - code: file_too_large
+    when: The files exceed the byte cap or the file-count cap.
+  - code: no_upload_mount
+    when: A host path was sent and no upload directory is mounted.
+  - code: timeout
+    when: The click or the file set did not finish before its timeout.
+  - code: no_session
+    when: The remote browser has no page.
+auth_needed:
+  - browser_session

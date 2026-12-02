@@ -17,6 +17,7 @@ TOOL_NAMES = (
     "browser.scroll",
     "browser.select",
     "browser.wait_for",
+    "browser.upload",
 )
 
 _FILENAMES = {
@@ -29,6 +30,7 @@ _FILENAMES = {
     "browser.scroll": "scroll.yaml",
     "browser.select": "select.yaml",
     "browser.wait_for": "wait_for.yaml",
+    "browser.upload": "upload.yaml",
 }
 
 

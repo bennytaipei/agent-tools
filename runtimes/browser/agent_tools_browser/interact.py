@@ -1,4 +1,4 @@
-"""browser.click, browser.type, browser.scroll, browser.select, and browser.wait_for.
+"""browser.click, browser.type, browser.scroll, browser.select, browser.wait_for, and browser.upload.
 
 Targets are Playwright locators or a point in viewport CSS pixels. A point with
 scroll_y scrolls the same scroller browser.read uses, then acts at (x, y).
@@ -9,8 +9,11 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import os
 import re
+import shutil
 import sys
+import tempfile
 import time
 
 from playwright.async_api import Page, TimeoutError as PlaywrightTimeout
@@ -23,6 +26,13 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 ACTION_TIMEOUT_MS = 5000
 WAIT_POLL_S = 0.05
+FILE_CHOOSER_TIMEOUT_MS = 3000
+UPLOAD_ROOT_ENV = "AGENT_TOOLS_UPLOAD_ROOT"
+UPLOAD_HOSTS_ENV = "AGENT_TOOLS_UPLOAD_HOST_ROOTS"
+UPLOAD_MAX_ENV = "AGENT_TOOLS_UPLOAD_MAX_BYTES"
+UPLOAD_MAX_BYTES_DEFAULT = 52428800
+UPLOAD_INLINE_MAX_BYTES = 5 * 1024 * 1024
+UPLOAD_MAX_FILES = 20
 
 # Same scroller rule as browser.read: the document when it overflows, otherwise
 # the largest overflow box. Returns the scroll offset after moving there.
@@ -909,19 +919,68 @@ def _moved(before: dict, after: dict) -> bool:
 
 
 def _edge_note(summary: str, metrics: dict, dx: float, dy: float, to: str | None) -> str:
-    if to in {"right", "left"} or (dx and not dy):
+    """Explain a scroll that did not move.
+
+    A requested axis the element cannot scroll at all names that axis. A request
+    with no axis preference names an axis the element can still scroll. A real
+    edge keeps the scroll offset.
+    """
+
+    max_left = metrics.get("maxLeft", 0) or 0
+    max_top = metrics.get("maxTop", 0) or 0
+    left = metrics.get("left", 0)
+    top = metrics.get("top", 0)
+    horizontal = to in {"right", "left"} or (bool(dx) and not dy)
+    vertical = to in {"top", "bottom"} or bool(dy)
+
+    def already(edge: str, axis: str, pos: object, maximum: object) -> str:
+        return (
+            f"Nothing scrolled: nearest scrollable ancestor {summary} is already at its {edge} edge "
+            f"({axis} {pos} of {maximum})"
+        )
+
+    def blocked(axis_name: str, comparison: str, suggestion: str) -> str:
+        return (
+            f"Nothing scrolled: nearest scrollable ancestor {summary} "
+            f"cannot scroll {axis_name} ({comparison}). {suggestion}"
+        )
+
+    if horizontal:
+        if max_left <= 0:
+            return blocked(
+                "horizontally",
+                "scroll_width == client_width",
+                'Send dy or {"to":"bottom"}, or a different target.',
+            )
         edge = "right" if to == "right" or dx > 0 else "left"
-        axis = "scroll_left"
-        pos = metrics.get("left", 0)
-        maximum = metrics.get("maxLeft", 0)
-    else:
+        return already(edge, "scroll_left", left, max_left)
+    if vertical:
+        if max_top <= 0:
+            return blocked(
+                "vertically",
+                "scroll_height == client_height",
+                'Send dx or {"to":"right"}, or a different target.',
+            )
         edge = "bottom" if to == "bottom" or dy > 0 else "top"
-        axis = "scroll_top"
-        pos = metrics.get("top", 0)
-        maximum = metrics.get("maxTop", 0)
-    return (
-        f"Nothing scrolled: nearest scrollable ancestor {summary} is already at its {edge} edge "
-        f"({axis} {pos} of {maximum})"
+        return already(edge, "scroll_top", top, max_top)
+    if max_top > 0 and top < max_top - 1:
+        return (
+            f"Nothing scrolled: nearest scrollable ancestor {summary} can scroll vertically "
+            f"(scroll_top {top} of {max_top}). Send dy or {{\"to\":\"bottom\"}}."
+        )
+    if max_left > 0 and left < max_left - 1:
+        return (
+            f"Nothing scrolled: nearest scrollable ancestor {summary} can scroll horizontally "
+            f"(scroll_left {left} of {max_left}). Send dx or {{\"to\":\"right\"}}."
+        )
+    if max_top > 0:
+        return already("bottom", "scroll_top", top, max_top)
+    if max_left > 0:
+        return already("right", "scroll_left", left, max_left)
+    return blocked(
+        "vertically",
+        "scroll_height == client_height",
+        "Send a different target.",
     )
 
 
@@ -1162,8 +1221,42 @@ async def scroll(page: Page, arguments: object) -> dict | str | ToolFailure:
             if element is None:
                 return _not_found(page, "point", f"{target['x']},{target['y']}", [])
             if "to" not in spec and "delta" not in spec:
+                chain = await _element_chain(element, frame, page)
+                scroller, scroller_frame, before = await _pick_scroller(chain, 0, 0, None)
                 await element.scroll_into_view_if_needed(timeout=ACTION_TIMEOUT_MS)
-                return await _finish(page)
+                result = await _finish(page)
+                if not isinstance(result, dict):
+                    return result
+                point = (float(target["x"]), float(target["y"]))
+                if scroller is None or not isinstance(before, dict):
+                    result["scrolled"] = _scrolled_body(
+                        "none",
+                        _frame_label(page, frame),
+                        {"left": 0, "top": 0, "maxLeft": 0, "maxTop": 0},
+                        {"left": 0, "top": 0, "maxLeft": 0, "maxTop": 0},
+                        f"No scrollable ancestor found at ({point[0]:.0f},{point[1]:.0f}); try a css target for the container",
+                    )
+                    result["scrolled"]["moved"] = False
+                    return result
+                after = await _read_metrics(scroller)
+                summary = str(await scroller.evaluate(_SUMMARY_JS))
+                note = None
+                if not _moved(before, after):
+                    if _scrollable(before):
+                        note = _edge_note(summary, before, 0, 0, None)
+                    else:
+                        note = (
+                            f"No scrollable ancestor found at ({point[0]:.0f},{point[1]:.0f}); "
+                            "try a css target for the container"
+                        )
+                result["scrolled"] = _scrolled_body(
+                    summary,
+                    _frame_label(page, scroller_frame),
+                    before,
+                    after,
+                    note,
+                )
+                return result
             chain = await _element_chain(element, frame, page)
             scroller, scroller_frame, _metrics = await _pick_scroller(chain, dx, dy, to)
             point = (float(target["x"]), float(target["y"]))
@@ -1367,3 +1460,434 @@ async def wait_for(page: Page, arguments: dict) -> dict | str:
     if failed:
         return failed
     return await _finish(page)
+
+
+def _upload_max_bytes() -> int:
+    raw = os.environ.get(UPLOAD_MAX_ENV, "").strip()
+    if not raw:
+        return UPLOAD_MAX_BYTES_DEFAULT
+    try:
+        value = int(raw)
+    except ValueError:
+        return UPLOAD_MAX_BYTES_DEFAULT
+    if value < 0:
+        return UPLOAD_MAX_BYTES_DEFAULT
+    return value
+
+
+def _host_roots() -> list[str]:
+    raw = os.environ.get(UPLOAD_HOSTS_ENV, "")
+    roots = [item.strip() for item in raw.split(":") if item.strip()]
+    roots.sort(key=len, reverse=True)
+    return roots
+
+
+def _roots_phrase() -> str:
+    hosts = _host_roots()
+    if hosts:
+        return ", ".join(hosts)
+    root = os.environ.get(UPLOAD_ROOT_ENV, "").strip()
+    return root or "the upload folder"
+
+
+def _contained(root_real: str, candidate_real: str) -> bool:
+    if candidate_real == root_real:
+        return True
+    if root_real == os.sep:
+        return candidate_real.startswith(os.sep)
+    prefix = root_real.rstrip(os.sep) + os.sep
+    return candidate_real.startswith(prefix)
+
+
+def _under_prefix(path: str, prefix: str) -> bool:
+    prefix = os.path.normpath(prefix)
+    path = os.path.normpath(path)
+    if prefix == os.sep:
+        return False
+    if path == prefix:
+        return True
+    return path.startswith(prefix.rstrip(os.sep) + os.sep)
+
+
+def _map_upload_path(raw: str, root: str) -> tuple[str | None, str]:
+    """Map a host path onto the upload root. Returns (container path, error code)."""
+
+    text = raw.strip()
+    if not text or "\x00" in text:
+        return None, "invalid_target"
+    root_real = os.path.realpath(root)
+    if os.path.isabs(text):
+        if _under_prefix(text, root):
+            candidate = os.path.normpath(text)
+        else:
+            candidate = ""
+            for host in _host_roots():
+                if _under_prefix(text, host):
+                    host_norm = os.path.normpath(host)
+                    rel = os.path.normpath(text)[len(host_norm):].lstrip(os.sep)
+                    candidate = os.path.join(root, rel) if rel else root
+                    break
+            if not candidate:
+                return None, "path_not_allowed"
+    else:
+        candidate = os.path.normpath(os.path.join(root, text))
+    real = os.path.realpath(candidate)
+    if not _contained(root_real, real):
+        return None, "path_not_allowed"
+    if real == root_real or os.path.isdir(real):
+        return None, "invalid_target"
+    if not os.path.lexists(candidate) and not os.path.exists(real):
+        return None, "file_not_found"
+    if not os.path.isfile(real):
+        return None, "invalid_target"
+    return real, ""
+
+
+def _inline_name_ok(name: object) -> bool:
+    if not isinstance(name, str) or not name.strip():
+        return False
+    if name != os.path.basename(name) or name in {".", ".."}:
+        return False
+    if "/" in name or "\\" in name or "\x00" in name:
+        return False
+    return True
+
+
+def _unique_name(name: str, used: set[str]) -> str:
+    if name not in used:
+        used.add(name)
+        return name
+    stem, ext = os.path.splitext(name)
+    number = 2
+    while True:
+        candidate = f"{stem}-{number}{ext}" if stem else f"{name}-{number}"
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
+        number += 1
+
+
+def _prepare_upload(arguments: object) -> tuple[dict | None, ToolFailure | None]:
+    if isinstance(arguments, dict) and isinstance(arguments.get("files"), str):
+        arguments = dict(arguments)
+        arguments["files"] = [arguments["files"]]
+    if not isinstance(arguments, dict):
+        return None, _failure(
+            "invalid_target",
+            'Send files or inline, or clear true. Example: {"target":{"label":"Resume"},"files":["report.pdf"]}.',
+        )
+    clear = bool(arguments.get("clear", False))
+    target = arguments.get("target")
+    if clear:
+        return {"clear": True, "target": target, "entries": [], "temp_dir": None}, None
+    files = arguments.get("files", [])
+    inline = arguments.get("inline", [])
+    if files is None:
+        files = []
+    if inline is None:
+        inline = []
+    if not isinstance(files, list) or not all(isinstance(item, str) for item in files):
+        return None, _failure("invalid_target", "files is a list of host paths, or one path as a string.")
+    if not isinstance(inline, list):
+        return None, _failure("invalid_target", "inline is a list of {name, content_base64}.")
+    if not files and not inline:
+        return None, _failure(
+            "invalid_target",
+            "Send files or inline, or set clear true to empty the file input.",
+        )
+    if len(files) + len(inline) > UPLOAD_MAX_FILES:
+        return None, _failure(
+            "file_too_large",
+            f"Upload has {len(files) + len(inline)} files, over the {UPLOAD_MAX_FILES} file cap. Send fewer files.",
+        )
+    root = os.environ.get(UPLOAD_ROOT_ENV, "").strip()
+    if files and not root:
+        return None, _failure(
+            "no_upload_mount",
+            "No upload folder is mounted. Send inline content, or restart the browser with "
+            "AGENT_TOOLS_UPLOAD_DIR set to the folder that holds the files.",
+        )
+    if files and not os.path.isdir(root):
+        return None, _failure(
+            "no_upload_mount",
+            "No upload folder is mounted. Send inline content, or restart the browser with "
+            "AGENT_TOOLS_UPLOAD_DIR set to the folder that holds the files.",
+        )
+    entries: list[dict] = []
+    total = 0
+    for raw in files:
+        mapped, code = _map_upload_path(raw, root)
+        if code == "file_not_found":
+            return None, _failure(
+                "file_not_found",
+                f"{raw} was not found. Allowed host roots: {_roots_phrase()}. "
+                "Relative paths resolve against the host root.",
+            )
+        if code == "path_not_allowed":
+            return None, _failure(
+                "path_not_allowed",
+                f"files must be under {_roots_phrase()}; or send inline.",
+            )
+        if code or mapped is None:
+            return None, _failure(
+                "invalid_target",
+                f"{raw} is not a regular file inside the upload folder.",
+            )
+        size = os.path.getsize(mapped)
+        total += size
+        entries.append({"path": mapped, "name": os.path.basename(mapped), "size": size, "source": "path"})
+    decoded: list[tuple[str, bytes]] = []
+    inline_total = 0
+    for item in inline:
+        if not isinstance(item, dict):
+            return None, _failure("invalid_target", "inline items are {name, content_base64}.")
+        name = item.get("name")
+        if not _inline_name_ok(name):
+            return None, _failure(
+                "invalid_target",
+                "inline name is a basename. A name with / or .. is not a file name.",
+            )
+        content = item.get("content_base64")
+        if not isinstance(content, str) or not content:
+            return None, _failure("invalid_target", "inline content_base64 is required.")
+        try:
+            data = base64.b64decode(content, validate=True)
+        except Exception:
+            return None, _failure("invalid_target", "inline content_base64 is not valid base64.")
+        inline_total += len(data)
+        total += len(data)
+        decoded.append((str(name), data))
+    cap = _upload_max_bytes()
+    if inline_total > UPLOAD_INLINE_MAX_BYTES:
+        return None, _failure(
+            "file_too_large",
+            f"Inline content is {inline_total} bytes, over the {UPLOAD_INLINE_MAX_BYTES} byte inline cap. "
+            "Send a smaller file.",
+        )
+    if total > cap:
+        return None, _failure(
+            "file_too_large",
+            f"Upload is {total} bytes, over the {cap} byte cap. Send a smaller file or raise AGENT_TOOLS_UPLOAD_MAX_BYTES.",
+        )
+    temp_dir = None
+    used = {entry["name"] for entry in entries}
+    try:
+        if decoded:
+            temp_dir = tempfile.mkdtemp(prefix="agent-tools-upload-")
+            for name, data in decoded:
+                chosen = _unique_name(name, used)
+                path = os.path.join(temp_dir, chosen)
+                with open(path, "wb") as handle:
+                    handle.write(data)
+                entries.append({"path": path, "name": chosen, "size": len(data), "source": "inline"})
+    except Exception as exc:
+        if temp_dir:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+        log.info("upload temp write failed: %s", exc)
+        return None, _failure("invalid_target", "Could not store inline content for the file input.")
+    return {"clear": False, "target": target, "entries": entries, "temp_dir": temp_dir}, None
+
+
+_FILE_INPUT_JS = """
+(el) => {
+  if (!(el instanceof HTMLInputElement) || String(el.type).toLowerCase() !== "file") return null;
+  return {multiple: !!el.multiple, accept: el.getAttribute("accept")};
+}
+"""
+
+_FILE_META_JS = """
+(el) => ({
+  length: el && el.files ? el.files.length : 0,
+  multiple: !!(el && el.multiple),
+  accept: el ? el.getAttribute("accept") : null
+})
+"""
+
+
+def _chooser_failure(exc: Exception, summary: str) -> ToolFailure:
+    raw = str(exc)
+    text = raw.lower()
+    first = raw.split("Call log:")[0].strip().splitlines()
+    line = first[0].strip() if first else "upload failed"
+    chooser = "filechooser" in text or "file chooser" in text
+    click_timeout = "stable" in text or "click action" in text
+    if chooser and not click_timeout:
+        return _failure(
+            "no_file_input",
+            f'Clicking {summary} opened no file chooser. Send target {{"css":"input[type=file]"}} or omit target.',
+        )
+    if isinstance(exc, PlaywrightTimeout) or "timeout" in text:
+        return _failure("timeout", f"Timed out. {line} Raise timeout_ms or check the target.")
+    failed = _action_error(exc)
+    if failed.code == "not_interactable":
+        return _failure("invalid_target", failed.detail)
+    return failed
+
+
+async def _describe_file_inputs(page: Page, found: list) -> ToolFailure:
+    parts = []
+    for locator, frame, _index in found:
+        try:
+            info = await locator.evaluate(
+                """el => ({
+                  id: el.id || "",
+                  name: el.getAttribute("name") || "",
+                  accept: el.getAttribute("accept") || ""
+                })"""
+            )
+        except Exception:
+            info = {"id": "", "name": "", "accept": ""}
+        if not isinstance(info, dict):
+            info = {"id": "", "name": "", "accept": ""}
+        ident = f"#{info.get('id')}" if info.get("id") else "input"
+        parts.append(
+            f"{_frame_label(page, frame)} {ident} name={info.get('name', '')} accept={info.get('accept', '')}"
+        )
+    listed = "; ".join(parts)
+    return _failure(
+        "ambiguous",
+        'Send target {"css":"input[type=file]","nth":0}. '
+        f"More than one file input: {listed}.",
+    )
+
+
+async def _file_inputs(page: Page) -> list:
+    found = []
+    for frame in page.frames:
+        try:
+            locator = frame.locator("input[type=file]")
+            count = await locator.count()
+        except Exception:
+            continue
+        for index in range(count):
+            found.append((locator.nth(index), frame, index))
+    return found
+
+
+async def _input_snapshot(handle) -> tuple[str, str, int, object, bool]:
+    summary = str(await handle.evaluate(_SUMMARY_JS))
+    meta = await handle.evaluate(_FILE_META_JS)
+    if not isinstance(meta, dict):
+        meta = {}
+    return (
+        summary,
+        str(meta.get("accept")) if meta.get("accept") is not None else "",
+        int(meta.get("length") or 0),
+        meta.get("accept"),
+        bool(meta.get("multiple")),
+    )
+
+
+async def upload(page: Page, arguments: object) -> dict | str | ToolFailure:
+    prepared, failure = _prepare_upload(arguments)
+    if failure or prepared is None:
+        return failure or _failure("invalid_target", "Send files or inline, or set clear true.")
+    temp_dir = prepared.get("temp_dir")
+    try:
+        await _arm_settle(page)
+        target = prepared.get("target")
+        entries = list(prepared.get("entries") or [])
+        clear = bool(prepared.get("clear"))
+        if target is None:
+            found = await _file_inputs(page)
+            if not found:
+                return _not_found(page, "css", "input[type=file]", [])
+            if len(found) > 1:
+                return await _describe_file_inputs(page, found)
+            locator = found[0][0]
+        else:
+            if _is_point(target):
+                return _failure(
+                    "invalid_target",
+                    'Upload target is a locator, not a point. Example: {"target":{"css":"input[type=file]"}}.',
+                )
+            locator, code = await _resolve_locator(page, target)
+            if (
+                code
+                and _code_name(code) == "ambiguous"
+                and isinstance(target, dict)
+                and target.get("text")
+                and not target.get("exact")
+            ):
+                # "Upload" is also a substring of "Frame upload". An exact
+                # match still searches every frame and keeps the control whose
+                # text is the whole string when that match is unique.
+                exact_locator, exact_code = await _resolve_locator(page, {**target, "exact": True})
+                if exact_code is None and exact_locator is not None:
+                    locator, code = exact_locator, None
+            if code:
+                return code
+            assert locator is not None
+        info = await locator.evaluate(_FILE_INPUT_JS)
+        paths = [entry["path"] for entry in entries]
+        for entry in entries:
+            log.info("upload name=%s size=%s source=%s", entry["name"], entry["size"], entry["source"])
+        if isinstance(info, dict):
+            if not clear and len(entries) > 1 and not info.get("multiple"):
+                return _failure(
+                    "invalid_target",
+                    "This file input does not have the multiple attribute. Send one file, "
+                    "or target an input that accepts multiple files.",
+                )
+            try:
+                await locator.set_input_files(paths, timeout=ACTION_TIMEOUT_MS)
+            except Exception as exc:
+                log.info("set_input_files failed: %s", exc)
+                return _chooser_failure(exc, str(await locator.evaluate(_SUMMARY_JS)))
+            handle = await locator.element_handle()
+            method = "clear" if clear else "input"
+        else:
+            if clear:
+                summary = str(await locator.evaluate(_SUMMARY_JS))
+                return _failure(
+                    "invalid_target",
+                    f"clear removes files from an input[type=file]. Clicking {summary} is not a file input. "
+                    'Target the file input, for example {"css":"input[type=file]"}.',
+                )
+            summary = str(await locator.evaluate(_SUMMARY_JS))
+            try:
+                async with page.expect_file_chooser(timeout=FILE_CHOOSER_TIMEOUT_MS) as chooser_info:
+                    await locator.click(timeout=ACTION_TIMEOUT_MS)
+                chooser = await chooser_info.value
+                await chooser.set_files(paths, timeout=ACTION_TIMEOUT_MS)
+            except Exception as exc:
+                log.info("file chooser failed: %s", exc)
+                return _chooser_failure(exc, summary)
+            handle = chooser.element
+            method = "chooser"
+        if handle is None:
+            return _failure("invalid_target", "The file input disappeared before the files were set.")
+        summary, _accept_text, length, accept, multiple = await _input_snapshot(handle)
+        frame = await handle.owner_frame()
+        frame_label = _frame_label(page, frame) if frame is not None else "main"
+        uploaded = {
+            "element": summary,
+            "frame": frame_label,
+            "method": method,
+            "files": [] if clear else [{"name": entry["name"], "size": entry["size"], "source": entry["source"]} for entry in entries],
+            "input_files_length": length,
+            "accept": accept if isinstance(accept, str) else None,
+            "multiple": multiple,
+        }
+        if not clear and length != len(entries):
+            uploaded["note"] = f"The input reports {length} files after {len(entries)} were sent."
+        result = await _finish(page)
+        if isinstance(result, str):
+            if result == "not_interactable":
+                return _failure("invalid_target", "The page did not produce a screenshot after the upload.")
+            return _failure(result, "The upload finished but the page observation failed.")
+        if isinstance(result, ToolFailure):
+            if result.code == "not_interactable":
+                return _failure("invalid_target", result.detail)
+            return result
+        result["uploaded"] = uploaded
+        return result
+    except Exception as exc:
+        log.info("upload failed: %s", exc)
+        failed = _action_error(exc)
+        if failed.code == "not_interactable":
+            return _failure("invalid_target", failed.detail)
+        return failed
+    finally:
+        if temp_dir:
+            shutil.rmtree(temp_dir, ignore_errors=True)

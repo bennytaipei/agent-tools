@@ -68,6 +68,7 @@ EXPOSED_NAMES = (
     "scroll",
     "select",
     "wait_for",
+    "upload",
 )
 _BY_EXPOSED = {mcp_tool_name(name): name for name in CATALOG_NAMES}
 

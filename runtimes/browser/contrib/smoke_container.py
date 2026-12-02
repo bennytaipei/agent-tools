@@ -20,6 +20,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -41,6 +42,7 @@ TOOLS = (
     "scroll",
     "select",
     "wait_for",
+    "upload",
 )
 
 
@@ -66,9 +68,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     volume = f"agent-tools-browser-smoke-{os.getpid()}"
     site = _start_site()
+    upload_dir = tempfile.mkdtemp(prefix="agent-tools-smoke-upload-")
+    (Path(upload_dir) / "hello.txt").write_text("hello-upload", encoding="utf-8")
     try:
         url = f"http://{plan.alias}:{site.server_address[1]}/landed"
         env = os.environ.copy()
+        env["AGENT_TOOLS_UPLOAD_DIR"] = upload_dir
         if args.engine:
             env["AGENT_TOOLS_CONTAINER_ENGINE"] = plan.command
         env["AGENT_TOOLS_IMAGE"] = IMAGE
@@ -94,6 +99,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         site.shutdown()
         site.server_close()
+        shutil.rmtree(upload_dir, ignore_errors=True)
         _cleanup(plan.command, volume)
     print("smoke test passed")
     return 0
@@ -154,7 +160,17 @@ def _docker_is_podman_shim() -> bool:
 def _start_site() -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
-            body = b"<!DOCTYPE html><html><body><p>SMOKE</p></body></html>"
+            body = (
+                b"<!DOCTYPE html><html><body><p>SMOKE</p>"
+                b'<input id="file" type="file"><pre id="out"></pre><script>'
+                b'document.getElementById("file").addEventListener("change",function(){'
+                b"var file=this.files&&this.files[0];var out=document.getElementById('out');"
+                b'if(!file){out.textContent="";return;}'
+                b"var reader=new FileReader();"
+                b"reader.onload=function(){out.textContent=String(reader.result||'');};"
+                b"reader.readAsText(file);});"
+                b"</script></body></html>"
+            )
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -215,6 +231,12 @@ async def _exercise(env: dict[str, str], url: str) -> None:
         print("url:", body.get("url"))
         if body.get("url") != url:
             raise SystemExit(f"expected {url}, got {body!r}")
+        uploaded = await client.call_tool("upload", {"files": ["hello.txt"]})
+        if uploaded.is_error:
+            raise SystemExit(f"upload failed: {uploaded.content[0].text}")
+        seen = await client.call_tool("wait_for", {"text": "hello-upload", "timeout_ms": 5000})
+        if seen.is_error:
+            raise SystemExit(f"uploaded text missing: {seen.content[0].text}")
 
 
 if __name__ == "__main__":

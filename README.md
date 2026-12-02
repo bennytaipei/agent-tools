@@ -12,7 +12,7 @@ Level two is one manifest per tool: `catalog/<namespace>/<tool>.yaml`.
 
 An agent lists namespaces from `catalog/index.yaml` first. It loads a namespace's tool schemas only when it needs them. It does not load every manifest up front.
 
-Namespaces today are `browser` (`catalog/browser/`): `browser.navigate`, `browser.read`, `browser.screenshot`, `browser.handoff`, `browser.click`, `browser.type`, `browser.scroll`, `browser.select`, `browser.wait_for`; and draft `teams` (`catalog/teams/`): `teams.send_message` at version `0.1.0`. Benny will replace that draft with the real Teams tools.
+Namespaces today are `browser` (`catalog/browser/`): `browser.navigate`, `browser.read`, `browser.screenshot`, `browser.handoff`, `browser.click`, `browser.type`, `browser.scroll`, `browser.select`, `browser.wait_for`, `browser.upload`; and draft `teams` (`catalog/teams/`): `teams.send_message` at version `0.1.0`. Benny will replace that draft with the real Teams tools.
 
 `browser.handoff` matches `url_matches` against the page URL without the query string or fragment (`scheme://host[:port]/path`). `selector_present` and `text_present` count only visible elements.
 
@@ -73,7 +73,7 @@ command = "__REPO_ROOT__/runtimes/browser/bin/agent-tools-browser"
 startup_timeout_sec = 120
 ```
 
-`startup_timeout_sec` is how long startup may take. It is not the handoff wait. Tool names on this server are `navigate`, `read`, `screenshot`, `handoff`, `click`, `type`, `scroll`, `select`, and `wait_for`.
+`startup_timeout_sec` is how long startup may take. It is not the handoff wait. Tool names on this server are `navigate`, `read`, `screenshot`, `handoff`, `click`, `type`, `scroll`, `select`, `wait_for`, and `upload`.
 
 ### OMP
 

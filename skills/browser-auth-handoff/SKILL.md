@@ -25,8 +25,8 @@ A 401, a 403, a redirect to a login or SSO page, or a sign-in form on a service 
      - `selector_present`: a CSS selector for a visible element on the page after sign-in
      - `text_present`: visible text on the page after sign-in
 4. When `status` is `done`, continue the original task. Read screenshots, then click, type, scroll, select, and wait as the task requires.
-   - Grok tools: `read`, `screenshot`, `click`, `type`, `scroll`, `select`, `wait_for`.
-   - OMP tools: `mcp__agent_browser_read`, `mcp__agent_browser_screenshot`, `mcp__agent_browser_click`, `mcp__agent_browser_type`, `mcp__agent_browser_scroll`, `mcp__agent_browser_select`, `mcp__agent_browser_wait_for`.
+   - Grok tools: `read`, `screenshot`, `click`, `type`, `scroll`, `select`, `wait_for`, `upload`.
+   - OMP tools: `mcp__agent_browser_read`, `mcp__agent_browser_screenshot`, `mcp__agent_browser_click`, `mcp__agent_browser_type`, `mcp__agent_browser_scroll`, `mcp__agent_browser_select`, `mcp__agent_browser_wait_for`, `mcp__agent_browser_upload`.
 5. When `status` is `timeout` or `cancelled`, report that to the user and stop. Do not open another handoff for the same wall.
 
 ## Which browser

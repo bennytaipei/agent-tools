@@ -20,7 +20,7 @@ for the person.
 
 When handoff returns `done`, continue the task. Read screenshots, then
 click, type, and use the other browser tools (`read`, `screenshot`,
-`click`, `type`, `scroll`, `select`, `wait_for` on Grok;
+`click`, `type`, `scroll`, `select`, `wait_for`, `upload` on Grok;
 `mcp__agent_browser_*` on OMP). When handoff returns `timeout` or
 `cancelled`, report that to the user and stop.
 
