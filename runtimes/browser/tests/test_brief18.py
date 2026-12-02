@@ -491,3 +491,93 @@ def test_upload_every_declared_error_has_a_detail() -> None:
     for code in codes:
         detail = error_detail("browser.upload", code)
         assert isinstance(detail, str) and detail.strip()
+
+
+def _assert_unreadable_detail(detail: str, raw: str, *forbidden: str) -> None:
+    assert "exists" in detail
+    assert str(os.getuid()) in detail
+    assert f"chmod o+r {raw}" in detail
+    assert "chmod o+x" in detail
+    assert "mounted" in detail
+    assert "inline" in detail
+    for path in forbidden:
+        assert path not in detail
+
+
+def test_unreadable_upload_file_is_file_not_readable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("mode 0o000 is still readable as root")
+    host = _mount(tmp_path, monkeypatch)
+    secret = host / "secret.txt"
+    secret.write_text("hidden", encoding="utf-8")
+    container = os.path.normpath(os.path.join(os.environ["AGENT_TOOLS_UPLOAD_ROOT"], "secret.txt"))
+    host_real = os.path.realpath(secret)
+    os.chmod(secret, 0o000)
+    root = os.environ["AGENT_TOOLS_UPLOAD_ROOT"]
+    try:
+        mapped, code = interact._map_upload_path("secret.txt", root)
+        assert code == "file_not_readable", (mapped, code)
+        prepared, failure = interact._prepare_upload({"files": ["secret.txt"]})
+        assert prepared is None
+        assert failure is not None
+        assert failure.code == "file_not_readable"
+        _assert_unreadable_detail(failure.detail, "secret.txt", container, host_real)
+        raw = f"{HOST_ALIAS}/secret.txt"
+        mapped, code = interact._map_upload_path(raw, root)
+        assert code == "file_not_readable", (mapped, code)
+        _, failure = interact._prepare_upload({"files": [raw]})
+        assert failure is not None
+        assert failure.code == "file_not_readable"
+        _assert_unreadable_detail(failure.detail, raw, container, host_real)
+    finally:
+        os.chmod(secret, 0o644)
+
+
+def test_unreadable_upload_directory_is_file_not_readable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("mode 0o000 is still traversable as root")
+    host = _mount(tmp_path, monkeypatch)
+    locked = host / "locked"
+    locked.mkdir()
+    note = locked / "note.txt"
+    note.write_text("hidden", encoding="utf-8")
+    root = os.environ["AGENT_TOOLS_UPLOAD_ROOT"]
+    raw = "locked/note.txt"
+    container = os.path.normpath(os.path.join(root, raw))
+    host_real = os.path.realpath(note)
+    os.chmod(locked, 0o000)
+    try:
+        mapped, code = interact._map_upload_path(raw, root)
+        assert code == "file_not_readable", (mapped, code)
+        assert code != "file_not_found"
+        prepared, failure = interact._prepare_upload({"files": [raw]})
+        assert prepared is None
+        assert failure is not None
+        assert failure.code == "file_not_readable"
+        _assert_unreadable_detail(failure.detail, raw, container, host_real)
+    finally:
+        os.chmod(locked, 0o755)
+
+
+def test_missing_upload_file_stays_file_not_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _mount(tmp_path, monkeypatch)
+    root = os.environ["AGENT_TOOLS_UPLOAD_ROOT"]
+    mapped, code = interact._map_upload_path("missing.txt", root)
+    assert mapped is None
+    assert code == "file_not_found"
+    prepared, failure = interact._prepare_upload({"files": ["missing.txt"]})
+    assert prepared is None
+    assert failure is not None
+    assert failure.code == "file_not_found"
+
+
+def test_file_not_readable_detail_names_chmod() -> None:
+    from agent_tools_browser.validate import error_detail
+
+    manifest = yaml.safe_load((CATALOG / "upload.yaml").read_text(encoding="utf-8"))
+    codes = [item["code"] for item in manifest["errors"]]
+    assert "file_not_readable" in codes
+    detail = error_detail("browser.upload", "file_not_readable")
+    assert "chmod" in detail.lower()

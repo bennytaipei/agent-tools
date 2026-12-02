@@ -123,3 +123,22 @@ def test_smoke_script_lists_upload_and_compiles() -> None:
     assert '"upload"' in text
     assert "hello.txt" in text
     assert "AGENT_TOOLS_UPLOAD_DIR" in text
+
+
+def test_file_not_readable_is_declared_and_published() -> None:
+    manifest = yaml.safe_load((CATALOG / "upload.yaml").read_text(encoding="utf-8"))
+    codes = [item["code"] for item in manifest["errors"]]
+    assert "file_not_readable" in codes
+    assert codes.index("file_not_readable") == codes.index("file_not_found") + 1
+    assert "file_not_readable" in TOOLS.read_text(encoding="utf-8")
+
+
+def test_smoke_chmods_upload_dir_before_launcher() -> None:
+    text = SMOKE.read_text(encoding="utf-8")
+    create = text.index('tempfile.mkdtemp(prefix="agent-tools-smoke-upload-")')
+    hello = text.index("hello.txt", create)
+    start = text.index("asyncio.run(_exercise", hello)
+    window = text[hello:start]
+    assert "os.chmod" in window
+    assert "0o755" in window
+    assert "0o644" in window
