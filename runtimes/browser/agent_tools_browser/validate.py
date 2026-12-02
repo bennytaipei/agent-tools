@@ -105,6 +105,10 @@ _ERROR_DETAILS = {
         "That file is not in the upload folder. Relative paths resolve against the host root. "
         "Send a path under that folder, or send inline content."
     ),
+    "file_not_readable": (
+        "The file exists, but the browser user cannot read it. "
+        "chmod o+r the host path and chmod o+x on each folder up to the mounted folder, or send inline."
+    ),
     "path_not_allowed": (
         "That path is outside the upload mount. Send a file under the host root, or send inline content."
     ),

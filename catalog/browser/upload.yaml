@@ -1,11 +1,12 @@
 name: browser.upload
-version: 1.0.0
+version: 1.1.0
 when_to_use: 'Put a file into an <input type=file> on the current page. files are
   host paths in the agent''s working directory (relative paths are ok) and reach the
   browser through a read-only mount. Hidden file inputs and Upload buttons both work.
   Use inline for a small file outside that folder. Omit target when the page has one
   file input. Example: {"target":{"label":"Resume"},"files":["report.pdf"]}. This tool
-  does not click Submit. Call click after the upload.'
+  does not click Submit. Call click after the upload. A host file the container user
+  cannot read returns file_not_readable.'
 inputs:
   type: object
   additionalProperties: false
@@ -205,6 +206,9 @@ errors:
     when: The click opened no file chooser.
   - code: file_not_found
     when: A relative or mounted path is inside the upload root and is not a file there.
+  - code: file_not_readable
+    when: The path is inside the upload root, but this process cannot read the file
+      or a folder above it.
   - code: path_not_allowed
     when: The path is outside the mounted directory, walks out with .., or follows
       a symlink that leaves the mount.

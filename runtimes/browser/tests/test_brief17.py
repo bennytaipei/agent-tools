@@ -467,6 +467,7 @@ def test_every_declared_error_has_a_detail() -> None:
         "no_session": "navigate",
         "no_file_input": "file",
         "file_not_found": "relative",
+        "file_not_readable": "chmod",
         "path_not_allowed": "inline",
         "file_too_large": "byte",
         "no_upload_mount": "inline",

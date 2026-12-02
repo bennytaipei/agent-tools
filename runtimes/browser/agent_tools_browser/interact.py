@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import errno
 import logging
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -1534,12 +1536,20 @@ def _map_upload_path(raw: str, root: str) -> tuple[str | None, str]:
     real = os.path.realpath(candidate)
     if not _contained(root_real, real):
         return None, "path_not_allowed"
-    if real == root_real or os.path.isdir(real):
-        return None, "invalid_target"
-    if not os.path.lexists(candidate) and not os.path.exists(real):
+    try:
+        info = os.stat(real)
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EPERM):
+            return None, "file_not_readable"
+        if exc.errno == errno.ENOENT and os.path.lexists(candidate):
+            return None, "invalid_target"
         return None, "file_not_found"
-    if not os.path.isfile(real):
+    if real == root_real or stat.S_ISDIR(info.st_mode):
         return None, "invalid_target"
+    if not stat.S_ISREG(info.st_mode):
+        return None, "invalid_target"
+    if not os.access(real, os.R_OK):
+        return None, "file_not_readable"
     return real, ""
 
 
@@ -1627,6 +1637,12 @@ def _prepare_upload(arguments: object) -> tuple[dict | None, ToolFailure | None]
             return None, _failure(
                 "path_not_allowed",
                 f"files must be under {_roots_phrase()}; or send inline.",
+            )
+        if code == "file_not_readable":
+            return None, _failure(
+                "file_not_readable",
+                f"{raw} exists, but the browser user (uid {os.getuid()}) cannot read it. "
+                f"chmod o+r {raw} and chmod o+x on each folder up to the mounted folder, or send inline.",
             )
         if code or mapped is None:
             return None, _failure(

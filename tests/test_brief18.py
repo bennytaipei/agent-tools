@@ -34,6 +34,7 @@ UPLOAD_ERRORS = (
     "invalid_target",
     "no_file_input",
     "file_not_found",
+    "file_not_readable",
     "path_not_allowed",
     "file_too_large",
     "no_upload_mount",
@@ -58,7 +59,7 @@ def _walk(node: object, path: str = ""):
 def test_upload_manifest_is_one_flat_object() -> None:
     manifest = yaml.safe_load((CATALOG / "upload.yaml").read_text(encoding="utf-8"))
     assert manifest["name"] == "browser.upload"
-    assert manifest["version"] == "1.0.0"
+    assert manifest["version"] == "1.1.0"
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
     Draft202012Validator(schema).validate(manifest)
     inputs = manifest["inputs"]

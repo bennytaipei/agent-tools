@@ -35,6 +35,7 @@ UPLOAD_ERRORS = (
     "invalid_target",
     "no_file_input",
     "file_not_found",
+    "file_not_readable",
     "path_not_allowed",
     "file_too_large",
     "no_upload_mount",

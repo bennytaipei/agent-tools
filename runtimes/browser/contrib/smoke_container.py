@@ -69,7 +69,11 @@ def main(argv: list[str] | None = None) -> int:
     volume = f"agent-tools-browser-smoke-{os.getpid()}"
     site = _start_site()
     upload_dir = tempfile.mkdtemp(prefix="agent-tools-smoke-upload-")
-    (Path(upload_dir) / "hello.txt").write_text("hello-upload", encoding="utf-8")
+    hello = Path(upload_dir) / "hello.txt"
+    hello.write_text("hello-upload", encoding="utf-8")
+    # mkdtemp is mode 0o700. Docker keeps that mode, and the container user is uid 1000.
+    os.chmod(upload_dir, 0o755)
+    os.chmod(hello, 0o644)
     try:
         url = f"http://{plan.alias}:{site.server_address[1]}/landed"
         env = os.environ.copy()

@@ -587,7 +587,7 @@
   },
   {
     "name": "upload",
-    "description": "Put a file into an <input type=file> on the current page. files are host paths in the agent's working directory (relative paths are ok) and reach the browser through a read-only mount. Hidden file inputs and Upload buttons both work. Use inline for a small file outside that folder. Omit target when the page has one file input. Example: {\"target\":{\"label\":\"Resume\"},\"files\":[\"report.pdf\"]}. This tool does not click Submit. Call click after the upload.",
+    "description": "Put a file into an <input type=file> on the current page. files are host paths in the agent's working directory (relative paths are ok) and reach the browser through a read-only mount. Hidden file inputs and Upload buttons both work. Use inline for a small file outside that folder. Omit target when the page has one file input. Example: {\"target\":{\"label\":\"Resume\"},\"files\":[\"report.pdf\"]}. This tool does not click Submit. Call click after the upload. A host file the container user cannot read returns file_not_readable.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,

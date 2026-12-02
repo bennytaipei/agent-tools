@@ -216,7 +216,7 @@ uv run --project runtimes/browser python runtimes/browser/contrib/smoke_containe
 
 ## Uploading files
 
-`upload` puts a file into an `<input type="file">` on the current page. The launcher bind-mounts one host directory read-only at `/uploads` in the container.
+`upload` puts a file into an `<input type="file">` on the current page. The launcher bind-mounts one host directory read-only at `/uploads` in the container. The browser runs as uid 1000 in the container. On Linux Docker the host file and each folder above it up to the mounted folder must be readable by others (`chmod o+r` on the file, `chmod o+x` on each folder); Podman on macOS does not need this (measured).
 
 - `AGENT_TOOLS_UPLOAD_DIR`, when set, is that host directory. When it is unset, the directory is the launcher's physical working directory (`pwd -P`). Harnesses start the stdio server in the session directory, so a relative path such as `report.pdf` is a file in that directory.
 - The mount is `-v "<dir>:/uploads:ro"` on Docker and on Podman. The launcher does not chown the host files.
