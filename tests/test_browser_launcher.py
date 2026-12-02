@@ -208,6 +208,7 @@ def _run(
     python3: bool = True,
     args: list[str] | None = None,
     extra: dict[str, str] | None = None,
+    cwd: Path | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], str]:
     bindir = _bins(
         tmp_path,
@@ -227,7 +228,7 @@ def _run(
     result = subprocess.run(
         [str(LAUNCHER), *(args or [])],
         env=env,
-        cwd=REPO,
+        cwd=str(cwd or REPO),
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
@@ -1312,3 +1313,130 @@ def test_image_missing_degraded_names_build(tmp_path: Path) -> None:
         assert proc.wait(timeout=5) == 1
     finally:
         _stop_mcp(proc)
+
+
+def _upload_log(tmp_path: Path) -> Path:
+    return tmp_path / "upload-launcher.log"
+
+
+def test_upload_mounts_cwd_read_only(tmp_path: Path) -> None:
+    result, text = _run(tmp_path)
+    assert result.returncode == 0, result.stderr
+    line = _run_lines(text)[0]
+    phys = os.path.realpath(REPO)
+    assert f"<-v> <{phys}:/uploads:ro>" in line
+    assert "<AGENT_TOOLS_UPLOAD_ROOT=/uploads>" in line
+    assert f"<AGENT_TOOLS_UPLOAD_HOST_ROOTS={phys}>" in line
+
+
+def test_upload_dir_overrides_cwd(tmp_path: Path) -> None:
+    drop = tmp_path / "drop"
+    drop.mkdir()
+    result, text = _run(tmp_path, extra={"AGENT_TOOLS_UPLOAD_DIR": str(drop)})
+    assert result.returncode == 0, result.stderr
+    line = _run_lines(text)[0]
+    phys = os.path.realpath(drop)
+    repo = os.path.realpath(REPO)
+    assert f"<-v> <{phys}:/uploads:ro>" in line
+    assert f"<{repo}:/uploads:ro>" not in line
+    assert f"AGENT_TOOLS_UPLOAD_ROOT=/uploads>" in line
+    assert f"AGENT_TOOLS_UPLOAD_HOST_ROOTS={phys}" in line
+
+
+def test_upload_dir_set_to_home_still_mounts(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    result, text = _run(
+        tmp_path,
+        extra={"HOME": str(home), "AGENT_TOOLS_UPLOAD_DIR": str(home)},
+    )
+    assert result.returncode == 0, result.stderr
+    line = _run_lines(text)[0]
+    phys = os.path.realpath(home)
+    assert f"<-v> <{phys}:/uploads:ro>" in line
+
+
+def test_upload_skips_home_root_and_missing(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    log = _upload_log(tmp_path)
+    result, text = _run(
+        tmp_path,
+        cwd=home,
+        extra={"HOME": str(home), "AGENT_TOOLS_LOG_FILE": str(log)},
+    )
+    assert result.returncode == 0, result.stderr
+    line = _run_lines(text)[0]
+    assert ":/uploads:ro>" not in line
+    assert "AGENT_TOOLS_UPLOAD_ROOT" not in line
+    body = log.read_text(encoding="utf-8")
+    assert "upload mount skipped:" in body
+    assert "home directory" in body
+
+    log_root = tmp_path / "root.log"
+    result, text = _run(
+        tmp_path,
+        cwd=Path("/"),
+        extra={"HOME": str(home), "AGENT_TOOLS_LOG_FILE": str(log_root)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert ":/uploads:ro>" not in _run_lines(text)[0]
+    assert "AGENT_TOOLS_UPLOAD_ROOT" not in _run_lines(text)[0]
+    root_body = log_root.read_text(encoding="utf-8")
+    assert "upload mount skipped:" in root_body
+    assert "upload dir is /" in root_body
+
+    missing = tmp_path / "no-such-upload-dir"
+    log_miss = tmp_path / "missing.log"
+    result, text = _run(
+        tmp_path,
+        extra={
+            "HOME": str(home),
+            "AGENT_TOOLS_UPLOAD_DIR": str(missing),
+            "AGENT_TOOLS_LOG_FILE": str(log_miss),
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert ":/uploads:ro>" not in _run_lines(text)[0]
+    assert "AGENT_TOOLS_UPLOAD_ROOT" not in _run_lines(text)[0]
+    miss_body = log_miss.read_text(encoding="utf-8")
+    assert "upload mount skipped:" in miss_body
+    assert "does not exist" in miss_body
+    assert str(missing) in miss_body
+
+
+def test_podman_upload_mount_has_no_chown(tmp_path: Path) -> None:
+    drop = tmp_path / "drop"
+    drop.mkdir()
+    result, text = _run(
+        tmp_path,
+        extra={
+            "AGENT_TOOLS_CONTAINER_ENGINE": "podman",
+            "AGENT_TOOLS_UPLOAD_DIR": str(drop),
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    line = _run_lines(text)[0]
+    phys = os.path.realpath(drop)
+    assert f"<{phys}:/uploads:ro>" in line
+    assert f"<{phys}:/uploads:ro:U>" not in line
+    assert "<agent-tools-browser-profile:/var/lib/agent-tools/profile:U>" in line
+
+
+def test_upload_host_roots_include_logical_alias(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    home = tmp_path / "home"
+    home.mkdir()
+    result, text = _run(
+        tmp_path,
+        cwd=link,
+        extra={"HOME": str(home), "PWD": str(link)},
+    )
+    assert result.returncode == 0, result.stderr
+    line = _run_lines(text)[0]
+    phys = os.path.realpath(link)
+    assert f"<-v> <{phys}:/uploads:ro>" in line
+    assert f"AGENT_TOOLS_UPLOAD_HOST_ROOTS={phys}:{link}>" in line

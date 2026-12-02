@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>upload</title>
+  <style>
+    @keyframes slide { from { transform: translateX(0); } to { transform: translateX(30px); } }
+    #stall { animation: slide 0.15s infinite alternate; }
+  </style>
+</head>
+<body>
+  <label>Resume <input id="plain" name="resume" type="file" accept=".pdf,.txt"></label>
+  <pre id="plain-out" data-count="0"></pre>
+  <input id="hidden" name="hidden" type="file" multiple accept=".txt" hidden>
+  <button id="upload-btn" type="button">Upload</button>
+  <label id="hidlabel" for="hidden">Attach</label>
+  <pre id="hidden-out" data-count="0"></pre>
+  <button id="dead" type="button">Nothing</button>
+  <button id="stall" type="button">Stall</button>
+  <iframe id="fr" title="upload-frame" style="width:480px;height:180px;border:1px solid #333" src="http://fixture.test/frame.html"></iframe>
+  <script>
+    function watch(input, pre) {
+      input.addEventListener("change", function () {
+        var files = input.files || [];
+        pre.setAttribute("data-count", String(files.length));
+        if (!files.length) {
+          pre.textContent = "";
+          return;
+        }
+        var lines = new Array(files.length);
+        var left = files.length;
+        for (var i = 0; i < files.length; i++) {
+          (function (index, file) {
+            var reader = new FileReader();
+            reader.onload = function () {
+              lines[index] = file.name + "|" + file.size + "|" + String(reader.result || "");
+              left -= 1;
+              if (left === 0) {
+                pre.textContent = lines.join("\n");
+                pre.setAttribute("data-count", String(files.length));
+              }
+            };
+            reader.readAsText(file);
+          })(i, files[i]);
+        }
+      });
+    }
+    watch(document.getElementById("plain"), document.getElementById("plain-out"));
+    watch(document.getElementById("hidden"), document.getElementById("hidden-out"));
+    document.getElementById("upload-btn").addEventListener("click", function () {
+      document.getElementById("hidden").click();
+    });
+  </script>
+</body>
+</html>
